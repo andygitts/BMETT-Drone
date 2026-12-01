@@ -1,0 +1,22 @@
+# Local data and generated outputs
+data/
+runs/
+
+# Environments and Python caches
+.venv/
+__pycache__/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Model weights and exported model files
+weights/
+*.pt
+*.pth
+*.onnx
+
+# Annotated output videos from infer/baseline.py
+*_annotated.mp4
+
+# Secrets and local settings
+.env
+.env.*
