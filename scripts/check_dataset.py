@@ -4,7 +4,7 @@ Checks:
   * every label file has a matching image, and every image has a label file
     (an EMPTY label file is fine: it means "nothing in this image")
   * every label line has 5 numbers: class x_center y_center width height
-  * class ids are 0..5 (whatever data.yaml lists)
+  * class ids are 0..4 (whatever data.yaml lists)
   * coordinates are normalised (0..1) and the box stays inside the image
   * no two images share a name in the same split (e.g. a.jpg and a.png)
   * no source video ends up in more than one split (uses data/merged/manifests/)
@@ -47,7 +47,7 @@ IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp"}
 EPS = 1e-6  # small tolerance for rounding in label files
 
 # One colour per class for previews (RGB).
-PREVIEW_COLOURS = [(0, 200, 0), (0, 120, 255), (255, 60, 0), (160, 160, 160), (0, 200, 255), (200, 140, 0)]
+PREVIEW_COLOURS = [(0, 200, 0), (255, 60, 0), (160, 160, 160), (0, 200, 255), (200, 140, 0)]
 
 
 # ---------------------------------------------------------------------------

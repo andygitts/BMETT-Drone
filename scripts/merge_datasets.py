@@ -1,7 +1,7 @@
-"""Merge several public drone datasets into ONE YOLO dataset with our 6 classes.
+"""Merge several public drone datasets into ONE YOLO dataset with our 5 classes.
 
 Unified classes (must match data.yaml at the repo root):
-    0 person_upright   1 person_lying   2 fire   3 smoke   4 water   5 rubble
+    0 person   1 fire   2 smoke   3 water   4 rubble
 
 Each source dataset has its own function (merge_visdrone, merge_sard, ...).
 Every function does the same four steps:
@@ -29,6 +29,8 @@ and its neighbour is in test, the test score is inflated. So:
     a hash of the group name, so it is the same every time you run this.
   * If we can't tell which video an image came from, we split per image and
     say so in the printed summary and docs/datasets.md (leakage possible).
+  * If the exact same image file is in two splits, only one copy is kept
+    (test first, then val), so no test image is also trained on.
 
 Usage (from the repo root):
     python scripts/merge_datasets.py                       # every source in data/raw/
@@ -55,6 +57,8 @@ import yaml
 from PIL import Image, ImageDraw
 from tqdm import tqdm  # progress bars for the long loops
 
+from check_dataset import file_md5
+
 # ---------------------------------------------------------------------------
 # Paths. Everything is relative to the repo, worked out from this file's
 # location, so nothing depends on where the repo lives on your computer.
@@ -67,13 +71,13 @@ DATA_YAML = REPO_ROOT / "data.yaml"
 # ---------------------------------------------------------------------------
 # Unified classes. Named constants make the mapping tables below readable.
 # ---------------------------------------------------------------------------
-PERSON_UPRIGHT = 0
-PERSON_LYING = 1
-FIRE = 2
-SMOKE = 3
-WATER = 4
-RUBBLE = 5
-CLASS_NAMES = ["person_upright", "person_lying", "fire", "smoke", "water", "rubble"]
+# There is one person class on purpose: no dataset we have labels lying people.
+PERSON = 0
+FIRE = 1
+SMOKE = 2
+WATER = 3
+RUBBLE = 4
+CLASS_NAMES = ["person", "fire", "smoke", "water", "rubble"]
 
 SPLITS = ("train", "val", "test")
 VAL_FRACTION = 0.15  # share of groups sent to val when a dataset has no val split
@@ -91,25 +95,20 @@ MASK_FILL = (114, 114, 114)
 # VisDrone-DET categories: 0 ignored region, 1 pedestrian, 2 people, 3 bicycle,
 # 4 car, 5 van, 6 truck, 7 tricycle, 8 awning-tricycle, 9 bus, 10 motor, 11 others.
 # VisDrone defines "pedestrian" as standing/walking and "people" as any other
-# pose (sitting, lying, crouching, ...).
-# ROUGH PROXY WARNING: "people" -> person_lying is an approximation. Many
-# VisDrone "people" boxes are sitting or crouching, not lying. Treat
-# person_lying results from VisDrone-heavy training with caution.
-VISDRONE_CLASS_MAP = {1: PERSON_UPRIGHT, 2: PERSON_LYING}
+# pose. In practice most "people" boxes are riders on scooters and motorbikes.
+VISDRONE_CLASS_MAP = {1: PERSON, 2: PERSON}
 VISDRONE_IGNORED_REGION = 0
 
 # SARD postures. Names are normalised (lower case, spaces/_/- removed) first.
 SARD_CLASS_MAP = {
-    "standing": PERSON_UPRIGHT,
-    "walking": PERSON_UPRIGHT,
-    "running": PERSON_UPRIGHT,
-    "lying": PERSON_LYING,
-    "laying": PERSON_LYING,  # common misspelling in hand-labelled data
+    "standing": PERSON,
+    "walking": PERSON,
+    "running": PERSON,
+    "sitting": PERSON,
+    "lying": PERSON,
+    "laying": PERSON,  # common misspelling in hand-labelled data
+    "notdefined": PERSON,  # posture unclear, but still a person
 }
-# Skipped postures. These ARE people, so leaving them as plain background
-# would teach the model "a sitting person is not a person". By default we
-# paint over them in grey (see --no-mask).
-SARD_SKIPPED = {"sitting", "notdefined"}
 
 # D-Fire uses YOLO already: 0 = smoke, 1 = fire (per the D-Fire README).
 # If previews look swapped, this is the line to check.
@@ -405,6 +404,26 @@ def assign_splits(source: str, samples: List[Sample], groups_reliable: bool) -> 
     return "; ".join(note_parts)
 
 
+def drop_cross_split_duplicates(samples: List[Sample], stats: SourceStats) -> List[Sample]:
+    """If identical image files are in several splits, keep only the test (else val) copies."""
+    by_size: Dict[int, List[Sample]] = {}
+    for sample in samples:
+        by_size.setdefault(sample.image_path.stat().st_size, []).append(sample)
+    by_hash: Dict[str, List[Sample]] = {}
+    for same_size in by_size.values():
+        if len(same_size) > 1:  # only files of equal size can be identical
+            for sample in same_size:
+                by_hash.setdefault(file_md5(sample.image_path), []).append(sample)
+
+    dropped = set()
+    for copies in by_hash.values():
+        keep = max((s.split for s in copies), key=SPLITS.index)
+        dropped.update(s.rel_path for s in copies if s.split != keep)
+    if dropped:
+        stats.skipped["identical image already in test or val"] += len(dropped)
+    return [s for s in samples if s.rel_path not in dropped]
+
+
 def remove_previous_outputs(source: str, out_dir: Path) -> None:
     """Delete this source's files from an earlier run (only files named '<source>__*')."""
     for kind in ("images", "labels"):
@@ -488,6 +507,7 @@ def finish_source(
         stats.print_summary()
         return stats
     stats.split_note = assign_splits(source, samples, groups_reliable)
+    samples = drop_cross_split_duplicates(samples, stats)
     write_samples(source, samples, out_dir, stats, link, mask)
     stats.print_summary()
     return stats
@@ -548,7 +568,7 @@ def parse_visdrone_line(line: str, img_w: int, img_h: int) -> Tuple[str, object]
 
 
 def merge_visdrone(source_dir: Path, out_dir: Path, link: bool = False, mask: bool = True) -> Optional[SourceStats]:
-    """VisDrone-DET: pedestrian -> person_upright, people -> person_lying (rough proxy).
+    """VisDrone-DET: pedestrian and people -> person.
 
     Expected: <source>/VisDrone2019-DET-{train,val,test-dev}/{images,annotations}/
     File names look like '0000072_02834_d_0000005.jpg': the first number is the
@@ -599,8 +619,6 @@ def map_sard_label(name: str) -> Tuple[Optional[int], Optional[str]]:
     key = normalise_label_name(name)
     if key in SARD_CLASS_MAP:
         return SARD_CLASS_MAP[key], None
-    if key in SARD_SKIPPED:
-        return None, f"SARD '{name}' (skipped by design)"
     return None, f"SARD unrecognised label '{name}'"
 
 
@@ -622,9 +640,8 @@ def load_yolo_class_names(source_dir: Path) -> Optional[List[str]]:
 
 
 def merge_sard(source_dir: Path, out_dir: Path, link: bool = False, mask: bool = True) -> Optional[SourceStats]:
-    """SARD: Standing/Walking/Running -> person_upright, Lying -> person_lying.
+    """SARD: every posture -> person. Boxes with an unrecognised label are painted grey.
 
-    Sitting and Not Defined are skipped (and painted grey, see SARD_SKIPPED).
     Reads LabelImg Pascal VOC .xml (the original release). Also reads YOLO
     .txt if a classes.txt / data.yaml with the posture names is present.
     """
@@ -690,8 +707,8 @@ def merge_sard(source_dir: Path, out_dir: Path, link: bool = False, mask: bool =
 # HERIDAL
 # ---------------------------------------------------------------------------
 def map_heridal_label(name: str) -> int:
-    """HERIDAL only labels people (names vary: 'human', 'person', ...). All -> upright."""
-    return PERSON_UPRIGHT
+    """HERIDAL only labels people (names vary: 'human', 'person', ...). All -> person."""
+    return PERSON
 
 
 def read_voc_imagesets(source_dir: Path) -> Dict[str, str]:
@@ -714,7 +731,7 @@ def read_voc_imagesets(source_dir: Path) -> Dict[str, str]:
 
 
 def merge_heridal(source_dir: Path, out_dir: Path, link: bool = False, mask: bool = True) -> Optional[SourceStats]:
-    """HERIDAL: every person -> person_upright.
+    """HERIDAL: every person -> person.
 
     Two layouts are understood:
       * original: <source>/trainImages/ and <source>/testImages/ (.jpg + .xml)
@@ -722,6 +739,7 @@ def merge_heridal(source_dir: Path, out_dir: Path, link: bool = False, mask: boo
         and ImageSets/Main/{train,val,test}.txt. Those lists define the splits;
         images not in any list are skipped.
     The 'patches' folders (small 81x81 crops) are skipped.
+    Images with no boxes are left out: some of them visibly contain people.
     Images are separate stills, so each image is its own group.
     """
     source = "heridal"
@@ -754,6 +772,9 @@ def merge_heridal(source_dir: Path, out_dir: Path, link: bool = False, mask: boo
                 stats.skipped["box too small or outside image"] += 1
             else:
                 boxes.append(box)
+        if not boxes:
+            stats.skipped["no boxes (may contain unlabelled people)"] += 1
+            continue
         samples.append(Sample(image_path, rel.as_posix(), boxes, rel.as_posix(), official_split))
     return finish_source(source, samples, out_dir, stats, groups_reliable=True, link=link, mask=mask)
 
@@ -776,7 +797,7 @@ def remap_dfire_line(line: str) -> Tuple[Optional[YoloBox], Optional[str]]:
 
 
 def merge_dfire(source_dir: Path, out_dir: Path, link: bool = False, mask: bool = True) -> Optional[SourceStats]:
-    """D-Fire: fire -> 2, smoke -> 3. Images with empty labels are kept as negatives.
+    """D-Fire: fire -> 1, smoke -> 2. Images with empty labels are kept as negatives.
 
     Expected: <source>/{train,test}/{images,labels}/
     """
@@ -811,7 +832,7 @@ def merge_dfire(source_dir: Path, out_dir: Path, link: bool = False, mask: bool 
 # Stubs: not implemented yet
 # ---------------------------------------------------------------------------
 def merge_drespnet(source_dir: Path, out_dir: Path, link: bool = False, mask: bool = True) -> Optional[SourceStats]:
-    """DRespNeT -> rubble (class 5). NOT IMPLEMENTED YET.
+    """DRespNeT -> rubble (class 4). NOT IMPLEMENTED YET.
 
     TODO(rubble):
       - DRespNeT is INSTANCE SEGMENTATION (polygons), 28 classes, exported in
@@ -820,7 +841,7 @@ def merge_drespnet(source_dir: Path, out_dir: Path, link: bool = False, mask: bo
       - Decide which of its classes count as "rubble" (it has 'rubble' and
         several debris-level classes). Agree on this as a team and write the
         mapping table here, like SARD_CLASS_MAP.
-      - Its people/civilian classes could also feed person_upright. Check first.
+      - Its people/civilian classes could also feed person. Check first.
       - The licence is not confirmed (the record asks users to contact the
         authors). Do not use it until that is settled; see docs/datasets.md.
     """
@@ -832,7 +853,7 @@ def merge_drespnet(source_dir: Path, out_dir: Path, link: bool = False, mask: bo
 
 
 def merge_floodnet(source_dir: Path, out_dir: Path, link: bool = False, mask: bool = True) -> Optional[SourceStats]:
-    """FloodNet -> water (class 4). NOT IMPLEMENTED YET.
+    """FloodNet -> water (class 3). NOT IMPLEMENTED YET.
 
     TODO(water):
       - FloodNet is SEMANTIC SEGMENTATION: each image has a mask PNG where
@@ -889,7 +910,7 @@ def write_output_data_yaml(out_dir: Path) -> None:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Merge drone datasets into one YOLO dataset (6 classes).")
+    parser = argparse.ArgumentParser(description="Merge drone datasets into one YOLO dataset (5 classes).")
     parser.add_argument("--raw", type=Path, default=DEFAULT_RAW_DIR,
                         help="Folder holding one sub-folder per dataset (default: data/raw)")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT_DIR,

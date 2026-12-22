@@ -7,7 +7,7 @@ import pytest
 
 import check_dataset as cd
 
-NUM_CLASSES = 6
+NUM_CLASSES = 5
 GOOD_LINE = "0 0.5 0.5 0.2 0.2\n"
 
 
@@ -24,7 +24,7 @@ def dataset(tmp_path, make_image, write_text):
 
     for split in cd.SPLITS:
         add(split, f"sard__{split}_1")
-    add("train", "dfire__fire_1", "2 0.5 0.5 0.4 0.4\n3 0.2 0.2 0.1 0.1\n")
+    add("train", "dfire__fire_1", "1 0.5 0.5 0.4 0.4\n2 0.2 0.2 0.1 0.1\n")
     add("train", "dfire__empty_1", "")  # an empty label file is allowed
     return root, add
 
@@ -33,12 +33,12 @@ def dataset(tmp_path, make_image, write_text):
 # Single-line checks
 # ---------------------------------------------------------------------------
 def test_good_line_passes():
-    assert cd.check_label_line("5 0.5 0.5 1.0 1.0", NUM_CLASSES) == (5, None)
+    assert cd.check_label_line("4 0.5 0.5 1.0 1.0", NUM_CLASSES) == (4, None)
 
 
 @pytest.mark.parametrize("line, message", [
-    ("6 0.5 0.5 0.2 0.2", "outside 0..5"),  # class id too high
-    ("-1 0.5 0.5 0.2 0.2", "outside 0..5"),  # negative class id
+    ("5 0.5 0.5 0.2 0.2", "outside 0..4"),  # class id too high
+    ("-1 0.5 0.5 0.2 0.2", "outside 0..4"),  # negative class id
     ("1.5 0.5 0.5 0.2 0.2", "whole number"),
     ("0 0.5 0.5 0.2", "expected 5 values"),  # missing a value
     ("0 0.5 0.5 0.2 0.2 0.9", "expected 5 values"),  # segmentation-style extra values
@@ -63,7 +63,7 @@ def test_valid_dataset_passes_and_counts(dataset):
     assert report.errors == []
     assert report.images == {"train": 3, "val": 1, "test": 1}
     assert report.empty_images["train"] == 1
-    assert report.boxes[("train", 2)] == 1  # fire
+    assert report.boxes[("train", 1)] == 1  # fire
     assert report.source_images[("dfire", "train")] == 2
     assert report.source_boxes[("sard", 0)] == 3
 
@@ -150,6 +150,6 @@ def test_main_exit_codes(dataset, tmp_path):
 def test_preview_writes_images(dataset, tmp_path):
     root, _ = dataset
     report = cd.run_checks(root, NUM_CLASSES)
-    written = cd.make_previews(report, 3, tmp_path / "preview", ["c0", "c1", "c2", "c3", "c4", "c5"])
+    written = cd.make_previews(report, 3, tmp_path / "preview", ["c0", "c1", "c2", "c3", "c4"])
     assert len(written) == 3
     assert all(path.is_file() for path in written)

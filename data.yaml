@@ -12,9 +12,8 @@ val: data/merged/images/val
 test: data/merged/images/test
 
 names:
-  0: person_upright
-  1: person_lying
-  2: fire
-  3: smoke
-  4: water
-  5: rubble
+  0: person
+  1: fire
+  2: smoke
+  3: water
+  4: rubble

@@ -14,9 +14,9 @@ No script in this repo downloads data. Only the merged labels, manifests and
 
 | Folder (`data/raw/…`) | Dataset | Gives us | Converter | Licence status |
 |---|---|---|---|---|
-| `visdrone/` | VisDrone2019-DET | person_upright, person_lying (rough proxy) | ✅ `merge_visdrone` | Check before use (likely non-commercial) |
-| `sard/` | SARD | person_upright, person_lying | ✅ `merge_sard` | Check before use |
-| `heridal/` | HERIDAL | person_upright | ✅ `merge_heridal` | Check before use |
+| `visdrone/` | VisDrone2019-DET | person | ✅ `merge_visdrone` | Check before use (likely non-commercial) |
+| `sard/` | SARD (not obtained: needs an IEEE DataPort subscription) | person | ✅ `merge_sard` | Check before use |
+| `heridal/` | HERIDAL | person | ✅ `merge_heridal` | Check before use |
 | `dfire/` | D-Fire | fire, smoke | ✅ `merge_dfire` | Check before use (reported CC0) |
 | `drespnet/` | DRespNeT | rubble | ⛔ TODO stub | Check before use (authors ask to be contacted) |
 | `floodnet/` | FloodNet (Supervised v1.0) | water | ⛔ TODO stub | Check before use (reported CDLA-Permissive) |
@@ -51,21 +51,19 @@ right things.
     VisDrone2019-DET-test-dev/images/*.jpg   annotations/*.txt
   ```
 
-- **Label mapping:** `pedestrian` (1) → person_upright; `people` (2) →
-  person_lying. Everything else (vehicles, bicycles, "others") is dropped.
-  - ⚠️ **Rough proxy.** VisDrone calls a person "people" in any pose other
-    than standing or walking. That includes **sitting and crouching**, not
-    just lying. VisDrone person_lying boxes are therefore noisy, so don't read
-    person_lying scores from a VisDrone-heavy model as "can detect lying
-    people".
+- **Label mapping:** `pedestrian` (1) and `people` (2) → person. Everything else (vehicles, bicycles, "others") is dropped.
+  - VisDrone's `people` means any pose other than standing or walking. Most of
+    those boxes are riders on scooters and motorbikes, so they must not be used
+    as "lying person" labels.
   - **Ignored regions** (category 0) are crowds nobody labelled. The script
     paints them grey so the model isn't taught that those people are
     background (`--no-mask` turns this off).
-  - Cyclists and motorcyclists are labelled as the vehicle, not as a person,
-    so some real people have no person box.
 - **Splits:** official train / val / test-dev are kept. File names start with
   the video sequence number (`0000072_…`), so if val ever has to be carved
   from train, whole videos move together.
+  - ⚠️ 24 video sequences appear in both the official train and val splits, so
+    val scores are somewhat inflated. `check_dataset.py` reports these. The
+    test split isn't affected.
 - **Licence:** **check before use.** The Hugging Face mirror's dataset card
   describes CC BY-NC-SA 3.0 (non-commercial) in its text but lists
   `cc-by-sa-3.0` in its metadata. Read the official repo's terms.
@@ -80,7 +78,7 @@ right things.
   in a browser and download the dataset files. You need **the original
   release**: it has the posture classes (Standing, Walking, Running, Sitting,
   Lying, Not Defined). The Roboflow "SARD_YOLO" copy merges all of these into
-  one "person" class, so it can't tell upright from lying. Don't use it.
+  one "person" class, so it could never support a "lying person" class later.
 - **Put it here:** unzip into `data/raw/sard/`. The script searches every
   folder level, so the exact layout doesn't matter much. Both of these work:
 
@@ -93,9 +91,8 @@ right things.
   If your copy has YOLO `.txt` labels instead, keep the `classes.txt` (or a
   `data.yaml`) that lists the class names. Without it the script can't tell
   which number means "Lying", so it skips those images and tells you so.
-- **Label mapping:** Standing, Walking, Running → person_upright; Lying →
-  person_lying. **Sitting** and **Not Defined** are skipped. Because those are
-  still real people, they are painted grey rather than left in as background.
+- **Label mapping:** every posture → person. A box with an unrecognised label is
+  painted grey rather than left in as background.
 - **Splits:** SARD has no official split. The frames come from videos, so the
   script guesses the video from the file name by dropping the trailing frame
   number (e.g. `clip3_frame_0045` → `clip3_frame`). **If the file names don't
@@ -121,7 +118,8 @@ right things.
   repackaging (record 5662351) differs from the published split. In that copy,
   **66 of its 103 test images are byte-identical to training images.** If you
   use that copy, run `check_dataset.py --find-duplicates`. It lists every
-  identical image found in two splits, and you then delete one copy of each.
+  identical image found in two splits. The merge script already handles this: it
+  keeps the test copy and drops the train/val ones (65 in the team's copy).
 - **Put it here:** either of these two layouts works.
 
   ```
@@ -136,8 +134,9 @@ right things.
   The extra `heridal_keras_retinanet_voc/` folder level is fine, because the
   script searches every level. A `__MACOSX/` folder from a Mac-made zip is
   ignored, and so are `._*` files.
-- **Label mapping:** every object → person_upright. HERIDAL doesn't record
-  posture, so lying people in it are labelled upright too.
+- **Label mapping:** every object → person. HERIDAL doesn't record posture.
+- **Images with no boxes are left out** (561 in the team's copy, all train/val):
+  some visibly contain people, which would teach the model to ignore them.
 - **Splits:** for the original release, the official train/test are kept and
   val is carved from train. For the VOC repack, the `ImageSets/Main` lists
   decide train/val/test, and images in no list are skipped. In the team's copy
@@ -160,7 +159,7 @@ right things.
     test/images/*.jpg    test/labels/*.txt
   ```
 
-- **Label mapping:** D-Fire `0` (smoke) → 3 smoke; `1` (fire) → 2 fire.
+- **Label mapping:** D-Fire `0` (smoke) → 2 smoke; `1` (fire) → 1 fire.
   **Check this against the D-Fire README.** If the previews show "fire" on
   smoke, swap `DFIRE_CLASS_MAP` in `scripts/merge_datasets.py`. Images with
   empty label files have no fire or smoke. They are kept as negatives, which

@@ -164,9 +164,10 @@ Other options:
 
 ### 2. Build the training dataset
 
-The model is fine-tuned on several public drone datasets merged into six
-classes (see [data.yaml](data.yaml)): `person_upright`, `person_lying`, `fire`,
-`smoke`, `water`, `rubble`.
+The model is fine-tuned on several public drone datasets merged into five
+classes (see [data.yaml](data.yaml)): `person`, `fire`, `smoke`,
+`water`, `rubble`. There is no "lying person" class: none of the datasets we
+have labels lying people.
 
 1. **Download the datasets by hand** and unzip each one into
    `data/raw/<name>/`. [docs/datasets.md](docs/datasets.md) has the links, the
@@ -198,6 +199,21 @@ classes (see [data.yaml](data.yaml)): `person_upright`, `person_lying`, `fire`,
 Rubble (DRespNeT) and water (FloodNet) are **TODO stubs** for now, so
 `check_dataset.py` will show 0 boxes for those classes.
 
+### 3. Train on Kaggle
+
+[train/train.py](train/train.py) fine-tunes YOLOv8n on Kaggle's free GPUs, then
+scores it on the test split. The dataset and the runs are private on Kaggle.
+
+```powershell
+uvx kaggle auth login                                        # once
+uvx kaggle kernels push -p train --accelerator NvidiaTeslaT4
+uvx kaggle kernels status andrewgittens/bmett-drone-train
+uvx kaggle kernels output andrewgittens/bmett-drone-train -p runs/kaggle
+```
+
+To run it from another account, change the usernames in
+`train/kernel-metadata.json`.
+
 ## Tests
 
 ```powershell
@@ -210,8 +226,7 @@ downloads. They cover each dataset's label mapping and each failure that
 
 ## Planned workflow
 
-The training notebook, the fine-tuned detector with hazard classes, and the
-field test plan come next. Do not treat the person-only baseline as a trained
+The fine-tuned detector with hazard classes and the field test plan come next. Do not treat the person-only baseline as a trained
 scene-awareness model.
 
 ## Data and generated files
