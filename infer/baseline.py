@@ -22,6 +22,7 @@ Example:
 from __future__ import annotations
 
 import argparse
+import time
 from collections import deque
 from pathlib import Path
 
@@ -204,9 +205,18 @@ def main() -> None:
     last_seen: dict[int, float] = {}  # ID -> last time (s) the track was detected
     frame_number = 0
 
+    # Numbers for the summary printed at the end.
+    person_count = unknown_count = 0  # counts on the most recent frame
+    stationary_ids: set[int] = set()
+    peak_people = 0  # most confident people seen in any single frame
+    seen_track_ids: set[int] = set()  # every confident track ID that appeared
+    start_time = None
+
     try:
         # Loads the weights. "yolov8n.pt" is downloaded automatically the first time.
         model = YOLO(args.model)
+        # Start the clock after loading, so the frame rate measures processing only.
+        start_time = time.perf_counter()
 
         while True:
             success, frame = capture.read()
@@ -274,6 +284,7 @@ def main() -> None:
                 color = COLOR_PERSON
 
                 if track_id is not None:
+                    seen_track_ids.add(track_id)
                     # Record this track's box centre so we can tell if it is moving.
                     center_x = (x1 + x2) / 2
                     center_y = (y1 + y2) / 2
@@ -333,6 +344,7 @@ def main() -> None:
 
             writer.write(frame)
             frame_number += 1
+            peak_people = max(peak_people, person_count)
 
             if args.show:
                 cv2.imshow("BMETT-Drone person baseline", frame)
@@ -350,7 +362,15 @@ def main() -> None:
 
     if frame_number == 0:
         raise SystemExit(f"No video frames could be read from: {video_path}")
+
+    elapsed = time.perf_counter() - start_time
     print(f"Annotated video saved to: {output_path} ({frame_number} frames)")
+    print(f"Processing speed: {frame_number / elapsed:.1f} frames/s "
+          f"({elapsed:.1f} s; the video itself is {fps:.1f} fps)")
+    print(f"Last frame: People {person_count}, Stationary {len(stationary_ids)}, Unknown {unknown_count}")
+    print(f"Most people in one frame: {peak_people}")
+    # Track IDs over-count people: an ID can change after someone is hidden for a moment.
+    print(f"Distinct track IDs seen: {len(seen_track_ids)} (upper bound on distinct people)")
 
 
 if __name__ == "__main__":

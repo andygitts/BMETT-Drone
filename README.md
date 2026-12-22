@@ -43,6 +43,68 @@ Installing Ultralytics may also install PyTorch and can require a substantial
 download. Choose a CPU- or GPU-appropriate PyTorch setup if needed; the baseline
 lets Ultralytics choose the device automatically.
 
+### ARM64 Windows (e.g. Snapdragon laptops)
+
+On a normal **x64** Windows, Mac or Linux machine, the plain
+`pip install -r requirements.txt` above works; skip this section.
+
+To check which one you have, run `$env:PROCESSOR_ARCHITECTURE` in PowerShell.
+If it says `ARM64`, the plain install fails, for three reasons:
+
+1. **PyTorch:** PyPI has no ARM64 Windows build. PyTorch hosts a **CPU-only**
+   build on its own server, download.pytorch.org.
+2. **OpenCV:** the only ARM64 Windows build is **OpenCV 5**. Left alone, pip
+   tries to compile OpenCV 4 and numpy from source and fails. Telling pip "no
+   compiling" makes it pick OpenCV 5. `infer/baseline.py` works with it.
+3. **PyYAML:** it has no ARM64 Windows build, and its optional C speed-up needs
+   Microsoft's C++ Build Tools. Setting `PYYAML_FORCE_LIBYAML=0` builds the
+   pure-Python version instead. It behaves the same, just a little slower.
+
+Run these in order, in PowerShell from the repo root. Install the **ARM64**
+Python 3.11 first (`winget install -e --id Python.Python.3.11` picks it
+automatically on ARM64):
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+
+# 1. PyTorch, CPU build, from PyTorch's own server
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+
+# 2. PyYAML without its C extension
+$env:PYYAML_FORCE_LIBYAML = "0"
+pip install "pyyaml>=6.0"
+Remove-Item Env:PYYAML_FORCE_LIBYAML
+
+# 3. Everything else, never compiling these from source (this picks OpenCV 5)
+pip install -r requirements.txt --only-binary=numpy,opencv-python,opencv-python-headless,torch,torchvision
+
+python -m pytest   # should report all tests passed
+```
+
+With CPU-only PyTorch, inference is slow and training is very slow. Train on
+Colab or Kaggle instead.
+
+#### Reproducing the exact environment: requirements-lock.txt
+
+[requirements-lock.txt](requirements-lock.txt) is the output of `pip freeze`
+from a working ARM64 Windows setup (Python 3.11.9, torch 2.13.0+cpu, OpenCV
+5.1.0, ultralytics 8.4.228). Use it to get exactly the same versions, e.g. when
+a result needs reproducing:
+
+```powershell
+$env:PYYAML_FORCE_LIBYAML = "0"
+pip install -r requirements-lock.txt --extra-index-url https://download.pytorch.org/whl/cpu --only-binary=numpy,opencv-python,torch,torchvision
+Remove-Item Env:PYYAML_FORCE_LIBYAML
+```
+
+The lock file is pinned to this ARM64 setup: CPU-only PyTorch and OpenCV 5.
+**On x64 machines, use `requirements.txt` instead**, so you get the right
+PyTorch for your hardware. `requirements.txt` stays the source of truth for
+which packages the project needs. After changing it, regenerate the lock with
+`pip freeze > requirements-lock.txt` from inside a working venv.
+
 ## Current workflow
 
 ### 1. Run the person-detection baseline
@@ -100,14 +162,63 @@ Other options:
   may not. Re-encode with e.g.
   `ffmpeg -i in_annotated.mp4 -c:v libx264 out.mp4` if needed.
 
+### 2. Build the training dataset
+
+The model is fine-tuned on several public drone datasets merged into six
+classes (see [data.yaml](data.yaml)): `person_upright`, `person_lying`, `fire`,
+`smoke`, `water`, `rubble`.
+
+1. **Download the datasets by hand** and unzip each one into
+   `data/raw/<name>/`. [docs/datasets.md](docs/datasets.md) has the links, the
+   expected folder layout, and the licence status for each. Read the licence
+   notes before using any of them.
+2. **Merge** into `data/merged/` (YOLO format):
+
+   ```powershell
+   python scripts/merge_datasets.py                       # every dataset found
+   python scripts/merge_datasets.py --sources sard dfire  # only some
+   python scripts/merge_datasets.py --link                # hard-link instead of copying
+   ```
+
+   For each dataset it prints box counts per class and split, what it
+   skipped, and how the train/val/test split was made. Read the
+   "split method" line: if it says the source video is **not detectable**,
+   frames from one video may sit in both train and test.
+3. **Check** the result and look at some labelled images:
+
+   ```powershell
+   python scripts/check_dataset.py --preview 20 --find-duplicates
+   ```
+
+   This finds labels with no image (and the reverse), bad class ids,
+   un-normalised or out-of-bounds boxes, videos split across train and test,
+   and identical photos in two splits. Previews go to `runs/label_preview/`.
+   It exits with code 1 if anything is wrong.
+
+Rubble (DRespNeT) and water (FloodNet) are **TODO stubs** for now, so
+`check_dataset.py` will show 0 boxes for those classes.
+
+## Tests
+
+```powershell
+python -m pytest
+```
+
+The tests build tiny fake datasets in a temporary folder, so they need no
+downloads. They cover each dataset's label mapping and each failure that
+`check_dataset.py` should catch.
+
 ## Planned workflow
 
-Dataset conversion and merging, the training notebook, and the evaluation
-plan will be added in later setup steps. Do not treat this person-only
-baseline as a trained scene-awareness model.
+The training notebook, the fine-tuned detector with hazard classes, and the
+field test plan come next. Do not treat the person-only baseline as a trained
+scene-awareness model.
 
 ## Data and generated files
 
-Raw and merged datasets belong under `data/`; model weights and inference
-outputs are local/generated files. These are excluded from version control.
-Do not commit datasets, model weights, or secrets.
+The merged training labels, split manifests and `data.yaml` in `data/merged/`
+are in version control. The images are not (13 GB, too big for GitHub): download
+the raw datasets and run `scripts/merge_datasets.py` to rebuild them.
+
+Raw datasets, model weights and inference outputs are also local only. Do not
+commit images, model weights, or secrets.

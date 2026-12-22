@@ -1,5 +1,9 @@
 # Local data and generated outputs
-data/
+data/*
+!data/merged/
+# Merged labels and manifests are tracked; the images (13 GB) are too big for GitHub
+data/merged/images/
+*.cache
 runs/
 
 # Environments and Python caches
