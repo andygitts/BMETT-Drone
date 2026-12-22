@@ -1,0 +1,55 @@
+"""Fine-tune YOLOv8n on the merged BMETT-Drone dataset. Runs on Kaggle (GPU T4 x2).
+
+Start it from the repo root with:
+    uvx kaggle kernels push -p train --accelerator NvidiaTeslaT4
+
+Results (weights, curves, test scores) are saved in the run's Output tab.
+Set SMOKE_TEST = True first after any change: it checks the whole pipeline in
+a few minutes on 2% of the data. Its scores mean nothing.
+"""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+SMOKE_TEST = True
+IMAGE_SIZE = 960  # people are tiny from 40-60 m; 640 loses many of them
+MAX_HOURS = 8  # Kaggle stops a run at 12 h, so leave room for the test step
+
+
+def main() -> None:
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "ultralytics>=8.2,<9"])
+    import torch
+    from ultralytics import YOLO
+
+    found = [p for p in Path("/kaggle/input").rglob("data.yaml") if (p.parent / "images").is_dir()]
+    if len(found) != 1:
+        raise SystemExit(f"Expected one merged dataset under /kaggle/input, found: {found}")
+    data = str(found[0])
+    gpus = list(range(torch.cuda.device_count()))
+    if not gpus:
+        raise SystemExit("No GPU. Turn on 'GPU T4 x2' in the Kaggle settings.")
+
+    length = {"epochs": 1, "fraction": 0.02} if SMOKE_TEST else {"time": MAX_HOURS}
+    YOLO("yolov8n.pt").train(
+        data=data, imgsz=IMAGE_SIZE, batch=8 * len(gpus), device=gpus, workers=2, seed=0,
+        project="/kaggle/working/runs", name="train", exist_ok=True, **length,
+    )
+
+    # Report the test split: val shares some video sequences with train.
+    best = "/kaggle/working/runs/train/weights/best.pt"
+    metrics = YOLO(best).val(
+        data=data, split="test", imgsz=IMAGE_SIZE, batch=8, device=0, workers=2,
+        project="/kaggle/working/runs", name="test", exist_ok=True,
+    )
+    scores = {
+        metrics.names[c]: dict(zip(("precision", "recall", "mAP50", "mAP50-95"), map(float, metrics.class_result(i))))
+        for i, c in enumerate(metrics.ap_class_index)
+    }
+    Path("/kaggle/working/test_scores.json").write_text(json.dumps(scores, indent=2))
+    print(json.dumps(scores, indent=2))
+
+
+if __name__ == "__main__":
+    main()

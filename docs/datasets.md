@@ -168,6 +168,9 @@ right things.
   image**. File names (e.g. `AoF06723`) don't identify the source video, so
   frames from the same video may end up in both train and val. We don't know
   whether D-Fire's own train/test split is video-disjoint.
+- **People in these images are not labelled.** In a random sample of 243 train
+  images, a stock YOLOv8n found a confident person in 5% (the real share is
+  higher). It slightly teaches the model to ignore people near fire or smoke.
 - **Note:** these are mostly ground-level and web photos, not drone footage.
   Expect a domain gap.
 - **Licence:** **check before use.** Secondary sources report CC0 (a Gitee
