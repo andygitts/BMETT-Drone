@@ -9,11 +9,13 @@ a few minutes on 2% of the data. Its scores mean nothing.
 """
 
 import json
+import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-SMOKE_TEST = True
+SMOKE_TEST = False
 IMAGE_SIZE = 960  # people are tiny from 40-60 m; 640 loses many of them
 MAX_HOURS = 8  # Kaggle stops a run at 12 h, so leave room for the test step
 
@@ -26,7 +28,17 @@ def main() -> None:
     found = [p for p in Path("/kaggle/input").rglob("data.yaml") if (p.parent / "images").is_dir()]
     if len(found) != 1:
         raise SystemExit(f"Expected one merged dataset under /kaggle/input, found: {found}")
-    data = str(found[0])
+    # Kaggle's mounted input reads at ~2 MB/s per file, so train from a local copy.
+    local = Path("/tmp/dataset")
+    files = [p for p in found[0].parent.rglob("*") if p.is_file()]
+    targets = [local / p.relative_to(found[0].parent) for p in files]
+    for folder in {t.parent for t in targets}:
+        folder.mkdir(parents=True, exist_ok=True)
+    with ThreadPoolExecutor(32) as pool:
+        list(pool.map(shutil.copyfile, files, targets))
+    data = str(local / "data.yaml")
+    for folder in sorted(local.glob("*/t*")) + sorted(local.glob("*/val")):
+        print(folder.parent.name, folder.name, sum(1 for _ in folder.iterdir()), "files")
     gpus = list(range(torch.cuda.device_count()))
     if not gpus:
         raise SystemExit("No GPU. Turn on 'GPU T4 x2' in the Kaggle settings.")
@@ -40,7 +52,7 @@ def main() -> None:
     # Report the test split: val shares some video sequences with train.
     best = "/kaggle/working/runs/train/weights/best.pt"
     metrics = YOLO(best).val(
-        data=data, split="test", imgsz=IMAGE_SIZE, batch=8, device=0, workers=2,
+        data=data, split="test", max_det=500, imgsz=IMAGE_SIZE, batch=8, device=0, workers=2,
         project="/kaggle/working/runs", name="test", exist_ok=True,
     )
     scores = {
