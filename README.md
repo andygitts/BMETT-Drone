@@ -202,7 +202,7 @@ rubble boxes.
 
 ### 3. Train on Kaggle
 
-[train/train.py](train/train.py) fine-tunes YOLOv8n on Kaggle's free GPUs, then
+[train/train.py](train/train.py) fine-tunes YOLOv8 (size set by `MODEL`) on Kaggle's free GPUs, then
 scores it on the test split. The dataset and the runs are private on Kaggle.
 
 ```powershell

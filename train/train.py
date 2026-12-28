@@ -1,4 +1,4 @@
-"""Fine-tune YOLOv8n on the merged BMETT-Drone dataset. Runs on Kaggle (GPU T4 x2).
+"""Fine-tune YOLOv8 on the merged BMETT-Drone dataset. Runs on Kaggle (GPU T4 x2).
 
 Start it from the repo root with:
     uvx kaggle kernels push -p train --accelerator NvidiaTeslaT4
@@ -16,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 SMOKE_TEST = False
+MODEL = "yolov8s.pt"  # v1 used yolov8n (person mAP50 0.38); s is ~3x the size, fewer epochs fit
 IMAGE_SIZE = 960  # people are tiny from 40-60 m; 640 loses many of them
 MAX_HOURS = 8  # Kaggle stops a run at 12 h, so leave room for the test step
 
@@ -44,12 +45,12 @@ def main() -> None:
         raise SystemExit("No GPU. Turn on 'GPU T4 x2' in the Kaggle settings.")
 
     length = {"epochs": 1, "fraction": 0.02} if SMOKE_TEST else {"time": MAX_HOURS}
-    YOLO("yolov8n.pt").train(
+    YOLO(MODEL).train(
         data=data, imgsz=IMAGE_SIZE, batch=8 * len(gpus), device=gpus, workers=2, seed=0,
         project="/kaggle/working/runs", name="train", exist_ok=True, **length,
     )
 
-    # Report the test split: val shares some video sequences with train.
+    # Report the test split: it was never used to pick the best epoch.
     best = "/kaggle/working/runs/train/weights/best.pt"
     metrics = YOLO(best).val(
         data=data, split="test", max_det=500, imgsz=IMAGE_SIZE, batch=8, device=0, workers=2,
