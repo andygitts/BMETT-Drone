@@ -196,8 +196,9 @@ have labels lying people.
    and identical photos in two splits. Previews go to `runs/label_preview/`.
    It exits with code 1 if anything is wrong.
 
-Rubble (DRespNeT) and water (FloodNet) are **TODO stubs** for now, so
-`check_dataset.py` will show 0 boxes for those classes.
+Water comes from FloodNet (converter written, dataset not downloaded yet).
+Rubble (DRespNeT) is still a **TODO stub**, so `check_dataset.py` shows 0
+rubble boxes.
 
 ### 3. Train on Kaggle
 
@@ -213,6 +214,24 @@ uvx kaggle kernels output andrewgittens/bmett-drone-train -p runs/kaggle
 
 To run it from another account, change the usernames in
 `train/kernel-metadata.json`.
+
+### 4. Run the fine-tuned detector (people + hazards)
+
+See [docs/test_plan.md](docs/test_plan.md) for how to field-test it.
+
+```powershell
+python infer/detect.py "path\to\video.mp4" --show
+```
+
+Uses `weights/bmett_v1.pt` by default (`--model` for others) at 960 px.
+
+- **Green**: person, moving. **Orange, thick, "CHECK FIRST"**: a person who
+  has stayed still for `--stationary-seconds`.
+- **Red** fire, **light grey** smoke, **blue** water, **brown** rubble.
+  Water and rubble have no training data yet, so the model won't find them.
+- **Dashed grey "unknown <class>"**: confidence below `--unknown-below`
+  (default 0.40). Shown, not hidden, and not counted.
+- Every box shows its confidence. No box does not mean "safe".
 
 ## Tests
 

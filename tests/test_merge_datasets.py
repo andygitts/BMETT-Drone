@@ -95,11 +95,58 @@ def test_missing_source_folder_prints_clear_message(source, tmp_path, capsys):
     assert "Source folder not found" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("source", ["drespnet", "floodnet"])
-def test_stubs_say_they_are_todo(source, tmp_path, capsys):
-    (tmp_path / source).mkdir()
-    assert md.SOURCES[source](tmp_path / source, tmp_path / "out") is None
-    assert "TODO" in capsys.readouterr().out
+def test_polygon_line_to_box():
+    cls, box = md.polygon_line_to_box("7 0.1 0.2 0.3 0.2 0.3 0.6 0.1 0.6")
+    assert cls == 7
+    assert (box.x, box.y, box.w, box.h) == pytest.approx((0.2, 0.4, 0.2, 0.4))
+    assert md.polygon_line_to_box("2 0.5 0.5 0.2 0.2")[1].w == pytest.approx(0.2)  # plain box line
+    assert md.polygon_line_to_box("1 0.1 0.2 0.3") is None  # odd number of values
+
+
+def test_merge_drespnet_maps_rubble_and_people_drops_the_rest(tmp_path, make_image, write_text):
+    src, out = tmp_path / "drespnet", tmp_path / "out"
+    write_text(src / "data.yaml", "names: ['Rubble', 'Civilians', 'Damaged building']\n")
+    make_image(src / "train" / "images" / "frame_0001.jpg")
+    write_text(src / "train" / "labels" / "frame_0001.txt",
+               "0 0.1 0.1 0.4 0.1 0.4 0.5\n"   # rubble polygon
+               "1 0.6 0.6 0.7 0.6 0.7 0.8\n"   # civilian -> person
+               "2 0.0 0.0 1.0 0.0 1.0 1.0\n")  # damaged building -> dropped
+    stats = md.merge_drespnet(src, out)
+    label = only_file(out / "labels", "*/*.txt")
+    assert sorted(row[0] for row in read_labels(label)) == [PERSON, md.RUBBLE]
+    assert stats.skipped["DRespNeT 'Damaged building' (not mapped)"] == 1
+
+
+def test_water_boxes_from_mask():
+    import numpy as np
+
+    mask = np.zeros((100, 200), np.uint8)
+    mask[10:30, 20:60] = 5  # water: kept
+    mask[60:90, 120:180] = 3  # flooded road: kept, separate region
+    mask[0:50, 150:200] = 8  # pool: not water for us
+    mask[95, 5] = 5  # one stray pixel: below the minimum area
+    boxes = sorted(md.water_boxes_from_mask(mask), key=lambda b: b.x)
+    assert [b.cls for b in boxes] == [md.WATER, md.WATER]
+    assert (boxes[0].x, boxes[0].y, boxes[0].w, boxes[0].h) == pytest.approx((0.2, 0.2, 0.2, 0.2))
+    assert (boxes[1].x, boxes[1].w) == pytest.approx((0.75, 0.3))
+
+
+def test_merge_floodnet(tmp_path, make_image):
+    src, out = tmp_path / "floodnet", tmp_path / "out"
+    mask = Image.new("L", (100, 100), 0)
+    mask.paste(5, (0, 0, 50, 50))  # top-left quarter is water
+    for split, name, colour in [("train", "7001", (10, 10, 10)), ("test", "7002", (200, 200, 200))]:
+        make_image(src / split / f"{split}-org-img" / f"{name}.jpg", 100, 100, colour)  # distinct, so not deduped
+        (src / split / f"{split}-label-img").mkdir(parents=True)
+        mask.save(src / split / f"{split}-label-img" / f"{name}_lab.png")
+    make_image(src / "train" / "train-org-img" / "7003.jpg", 100, 100)  # no mask: skipped
+
+    stats = md.merge_floodnet(src, out)
+    assert stats.images["test"] == 1 and sum(stats.images.values()) == 2  # masks not merged as images
+    assert stats.skipped["image without label mask"] == 1
+    label = only_file(out / "labels" / "test")
+    assert [row[0] for row in read_labels(label)] == [md.WATER]
+    assert read_labels(label)[0][1:] == pytest.approx((0.25, 0.25, 0.5, 0.5))
 
 
 def test_guess_video_group():

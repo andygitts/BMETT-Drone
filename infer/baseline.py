@@ -163,18 +163,15 @@ def track_is_stationary(
     return movement <= movement_threshold
 
 
+def put_text(frame: np.ndarray, text: str, org: tuple[int, int], scale: float, color) -> None:
+    """Text with a black outline, so it stays readable on bright sky or snow."""
+    cv2.putText(frame, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, (0, 0, 0), 5, cv2.LINE_AA)
+    cv2.putText(frame, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, color, 2, cv2.LINE_AA)
+
+
 def draw_label(frame: np.ndarray, text: str, x: int, y: int, color: tuple[int, int, int]) -> None:
     """Draw a small label just above a box (kept on-screen near the top edge)."""
-    cv2.putText(
-        frame,
-        text,
-        (x, max(y - 8, 20)),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.55,
-        color,
-        2,
-        cv2.LINE_AA,
-    )
+    put_text(frame, text, (x, max(y - 8, 20)), 0.55, color)
 
 
 def main() -> None:
@@ -320,27 +317,9 @@ def main() -> None:
                 track_history.pop(track_id, None)
 
             # Counters in the top-left corner.
-            cv2.putText(
-                frame,
-                f"People: {person_count}  Stationary: {len(stationary_ids)}  Unknown: {unknown_count}",
-                (16, 32),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.8,
-                COLOR_TEXT,
-                2,
-                cv2.LINE_AA,
-            )
+            put_text(frame, f"People: {person_count}  Stationary: {len(stationary_ids)}  Unknown: {unknown_count}", (16, 32), 0.8, COLOR_TEXT)
             # Safety reminder along the bottom of every frame.
-            cv2.putText(
-                frame,
-                SAFETY_BANNER,
-                (16, height - 16),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.6,
-                COLOR_TEXT,
-                2,
-                cv2.LINE_AA,
-            )
+            put_text(frame, SAFETY_BANNER, (16, height - 16), 0.6, COLOR_TEXT)
 
             writer.write(frame)
             frame_number += 1

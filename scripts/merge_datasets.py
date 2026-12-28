@@ -168,7 +168,7 @@ class SourceStats:
               + f"{sum(self.images.values()):>8}")
         if self.skipped:
             print("  skipped / not used:")
-            for reason, count in self.skipped.most_common(10):
+            for reason, count in self.skipped.most_common():
                 print(f"    {count:>7}  {reason}")
 
 
@@ -831,45 +831,150 @@ def merge_dfire(source_dir: Path, out_dir: Path, link: bool = False, mask: bool 
 # ---------------------------------------------------------------------------
 # Stubs: not implemented yet
 # ---------------------------------------------------------------------------
-def merge_drespnet(source_dir: Path, out_dir: Path, link: bool = False, mask: bool = True) -> Optional[SourceStats]:
-    """DRespNeT -> rubble (class 4). NOT IMPLEMENTED YET.
+# DRespNeT class names (normalised, see normalise_label_name) -> our classes.
+# Team choice (change here): only the plain 'rubble' class counts as rubble for now;
+# its debris-level classes are left out until the team decides. Its people classes
+# feed 'person', so those people aren't taught as background. Every other class is
+# dropped, and the merge printout lists each dropped name so you can check the table.
+DRESPNET_CLASS_MAP = {
+    "rubble": RUBBLE,
+    "civilian": PERSON,
+    "civilians": PERSON,
+    "person": PERSON,
+    "people": PERSON,
+    "rescuepersonnel": PERSON,
+    "rescuer": PERSON,
+    "rescuers": PERSON,
+}
 
-    TODO(rubble):
-      - DRespNeT is INSTANCE SEGMENTATION (polygons), 28 classes, exported in
-        Ultralytics YOLOv8-seg format: '<cls> x1 y1 x2 y2 ... xn yn' (normalised).
-      - Convert each polygon to a box: min/max of its x and y points.
-      - Decide which of its classes count as "rubble" (it has 'rubble' and
-        several debris-level classes). Agree on this as a team and write the
-        mapping table here, like SARD_CLASS_MAP.
-      - Its people/civilian classes could also feed person. Check first.
-      - The licence is not confirmed (the record asks users to contact the
-        authors). Do not use it until that is settled; see docs/datasets.md.
+
+def polygon_line_to_box(line: str) -> Optional[Tuple[int, YoloBox]]:
+    """Read one YOLOv8-seg line '<cls> x1 y1 ... xn yn' (normalised) as (source_cls, box).
+
+    The box is the polygon's min/max extent. A plain 5-value box line is also accepted.
+    The returned box keeps the SOURCE class id; the caller maps it.
+    """
+    parts = line.split()
+    try:
+        cls = int(float(parts[0]))
+        values = [float(v) for v in parts[1:]]
+    except (ValueError, IndexError):
+        return None
+    if len(values) == 4:
+        box = clip_normalised_box(cls, *values)
+    elif len(values) >= 6 and len(values) % 2 == 0:
+        xs, ys = values[0::2], values[1::2]
+        x1, x2, y1, y2 = min(xs), max(xs), min(ys), max(ys)
+        box = clip_normalised_box(cls, (x1 + x2) / 2, (y1 + y2) / 2, x2 - x1, y2 - y1)
+    else:
+        return None
+    return None if box is None else (cls, box)
+
+
+def merge_drespnet(source_dir: Path, out_dir: Path, link: bool = False, mask: bool = True) -> Optional[SourceStats]:
+    """DRespNeT (YOLOv8 instance-segmentation export) -> rubble, plus people.
+
+    LICENCE NOT SETTLED: the authors ask to be contacted before use. Don't put the
+    data in data/raw/drespnet/ until they have replied (see docs/datasets.md).
+
+    Expected: the Roboflow-style export, i.e. <source>/{train,valid,test}/{images,labels}/
+    plus a data.yaml listing the class names. Polygons become boxes.
     """
     source = "drespnet"
     if not source_exists(source, source_dir):
         return None
-    print(f"\n[{source}] Folder found, but this converter is still a TODO stub (rubble). Skipping.")
-    return None
+    stats = SourceStats(source)
+    names = load_yolo_class_names(source_dir)
+    if not names:
+        print(f"\n[{source}] No data.yaml / classes.txt with class names found. Skipping.")
+        return None
+    txt_index = build_stem_index(source_dir, ".txt")
+    samples = []
+    for image_path in tqdm(list_images(source_dir), desc=f"[{source}] reading", unit="img"):
+        rel = image_path.relative_to(source_dir)
+        label_path = find_annotation(image_path, source_dir, ".txt", txt_index)
+        if label_path is None:
+            stats.skipped["image without label file"] += 1
+            continue
+        boxes = []
+        for line in label_path.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            parsed = polygon_line_to_box(line)
+            if parsed is None or not 0 <= parsed[0] < len(names):
+                stats.skipped["malformed or unknown line"] += 1
+                continue
+            source_cls, box = parsed
+            ours = DRESPNET_CLASS_MAP.get(normalise_label_name(str(names[source_cls])))
+            if ours is None:
+                stats.skipped[f"DRespNeT '{names[source_cls]}' (not mapped)"] += 1
+                continue
+            boxes.append(YoloBox(ours, box.x, box.y, box.w, box.h))
+        samples.append(
+            Sample(image_path, rel.as_posix(), boxes, guess_video_group(image_path.stem), detect_official_split(rel))
+        )
+    return finish_source(source, samples, out_dir, stats, groups_reliable=False, link=link, mask=mask)
+
+
+# FloodNet mask pixel values: 0 background, 1 building-flooded, 2 building-non-flooded,
+# 3 road-flooded, 4 road-non-flooded, 5 water, 6 tree, 7 vehicle, 8 pool, 9 grass.
+# Team choice (change here): open water and flooded roads are the hazard a responder
+# needs to see. Flooded buildings are labelled as buildings, and pools are not a hazard.
+FLOODNET_WATER_IDS = (3, 5)
+# Regions smaller than this share of the image are dropped (puddles, mask noise).
+FLOODNET_MIN_AREA_FRACTION = 0.001
+
+
+def water_boxes_from_mask(mask, water_ids=FLOODNET_WATER_IDS, min_area_fraction=FLOODNET_MIN_AREA_FRACTION) -> List[YoloBox]:
+    """One box per connected water region in a FloodNet label mask (a 2-D array of class ids).
+
+    shortcut: a box around a river or lake can fill the frame; if water scores stay
+    weak, switch water to a segmentation model instead of boxes.
+    """
+    import cv2  # only this source needs OpenCV
+    import numpy as np
+
+    mask = np.asarray(mask)
+    height, width = mask.shape[:2]
+    water = np.isin(mask, water_ids).astype(np.uint8)
+    count, _, region_stats, _ = cv2.connectedComponentsWithStats(water, connectivity=8)
+    boxes = []
+    for left, top, w, h, area in region_stats[1:count]:  # row 0 is the background
+        if area < min_area_fraction * width * height:
+            continue
+        box = pixel_box_to_yolo(WATER, left, top, left + w, top + h, width, height)
+        if box is not None:
+            boxes.append(box)
+    return boxes
 
 
 def merge_floodnet(source_dir: Path, out_dir: Path, link: bool = False, mask: bool = True) -> Optional[SourceStats]:
-    """FloodNet -> water (class 3). NOT IMPLEMENTED YET.
+    """FloodNet Supervised v1.0 -> water (class 3), from its segmentation masks.
 
-    TODO(water):
-      - FloodNet is SEMANTIC SEGMENTATION: each image has a mask PNG where
-        every pixel holds a class id. 'water' is id 5. Flooded roads (3) and
-        flooded buildings (1) are separate classes; decide if they count too.
-      - Convert masks to boxes: find connected water regions (e.g. with
-        cv2.connectedComponentsWithStats), drop tiny ones, one box per region.
-      - Boxes are a poor fit for a river or lake that fills the frame. If water
-        results are weak, consider a segmentation model for water instead.
-      - Only ~400 of its images have masks; the rest are unlabelled. Skip those.
+    Expected: <source>/{train,val,test}/{train,val,test}-org-img/<id>.jpg
+              <source>/{train,val,test}/{train,val,test}-label-img/<id>_lab.png
+    Images with no mask are skipped. Official splits are kept.
     """
     source = "floodnet"
     if not source_exists(source, source_dir):
         return None
-    print(f"\n[{source}] Folder found, but this converter is still a TODO stub (water). Skipping.")
-    return None
+    stats = SourceStats(source)
+    mask_index = build_stem_index(source_dir, ".png")  # keys like '10165_lab'
+    samples = []
+    for image_path in tqdm(list_images(source_dir, skip_dir_words=("label",)), desc=f"[{source}] reading", unit="img"):
+        rel = image_path.relative_to(source_dir)
+        mask_path = mask_index.get(f"{image_path.stem.lower()}_lab")
+        if mask_path is None:
+            stats.skipped["image without label mask"] += 1
+            continue
+        with Image.open(mask_path) as mask_image:
+            boxes = water_boxes_from_mask(mask_image)
+        if not boxes:
+            stats.skipped["image with no water region (kept as negative)"] += 1
+        samples.append(
+            Sample(image_path, rel.as_posix(), boxes, guess_video_group(image_path.stem), detect_official_split(rel))
+        )
+    return finish_source(source, samples, out_dir, stats, groups_reliable=False, link=link, mask=mask)
 
 
 # Name used on the command line and as the folder name under data/raw/.

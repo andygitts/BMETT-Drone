@@ -14,12 +14,12 @@ No script in this repo downloads data. Only the merged labels, manifests and
 
 | Folder (`data/raw/…`) | Dataset | Gives us | Converter | Licence status |
 |---|---|---|---|---|
-| `visdrone/` | VisDrone2019-DET | person | ✅ `merge_visdrone` | Check before use (likely non-commercial) |
+| `visdrone/` | VisDrone2019-DET | person | ✅ `merge_visdrone` | No formal licence: "free to download and use"; treat as non-commercial, cite (checked 2026-12-28) |
 | `sard/` | SARD (not obtained: needs an IEEE DataPort subscription) | person | ✅ `merge_sard` | Check before use |
-| `heridal/` | HERIDAL | person | ✅ `merge_heridal` | Check before use |
-| `dfire/` | D-Fire | fire, smoke | ✅ `merge_dfire` | Check before use (reported CC0) |
-| `drespnet/` | DRespNeT | rubble | ⛔ TODO stub | Check before use (authors ask to be contacted) |
-| `floodnet/` | FloodNet (Supervised v1.0) | water | ⛔ TODO stub | Check before use (reported CDLA-Permissive) |
+| `heridal/` | HERIDAL | person | ✅ `merge_heridal` | Our Zenodo copy: CC BY 3.0, credit required; original site unreachable (checked 2026-12-28) |
+| `dfire/` | D-Fire | fire, smoke | ✅ `merge_dfire` | ✅ CC0 1.0, confirmed in official LICENSE (checked 2026-12-28) |
+| `drespnet/` | DRespNeT | rubble, person | ✅ `merge_drespnet` (not yet run on real data) | ⛔ **Not cleared:** authors ask to be contacted first. Don't download until they reply |
+| `floodnet/` | FloodNet (Supervised v1.0) | water | ✅ `merge_floodnet` (not yet run on real data) | ✅ CDLA-Permissive, confirmed in official README; cite the paper (checked 2026-12-28) |
 | (none) | AIDER | — | **Not used** | Non-commercial licence, so excluded from this project |
 
 When the folders are in place, run:
@@ -64,9 +64,13 @@ right things.
   - ⚠️ 24 video sequences appear in both the official train and val splits, so
     val scores are somewhat inflated. `check_dataset.py` reports these. The
     test split isn't affected.
-- **Licence:** **check before use.** The Hugging Face mirror's dataset card
-  describes CC BY-NC-SA 3.0 (non-commercial) in its text but lists
-  `cc-by-sa-3.0` in its metadata. Read the official repo's terms.
+- **Licence:** **no formal licence published** (checked 2026-12-28). The
+  official GitHub repo has no LICENSE file and no licence wording, and the
+  official download page (aiskyeye.com/download) only says "Please feel free
+  to download and use the datasets". The Hugging Face mirror describes
+  CC BY-NC-SA 3.0. Our reading: fine for a non-commercial student project if
+  we cite the VisDrone paper (Zhu et al., "Detection and Tracking Meet Drones
+  Challenge", TPAMI 2021). **Ask the supervisor before any commercial use.**
 
 ## SARD (Search and Rescue Image Dataset for Person Detection)
 
@@ -142,8 +146,13 @@ right things.
   decide train/val/test, and images in no list are skipped. In the team's copy
   that's 37 images, none of which has an XML file. These are separate still
   photos, not video, so each image is its own group.
-- **Licence:** **check before use.** A Roboflow copy is listed as CC BY 4.0,
-  but that is a converted copy, not the original release.
+- **Licence:** the copy we use, the Zenodo record 5662351 repack
+  (`heridal_keras_retinanet_voc`, by P. Pyrrö), is published under
+  **Creative Commons Attribution 3.0** (checked 2026-12-28). That needs
+  credit: cite the HERIDAL paper and the Zenodo record. We couldn't read the
+  original HERIDAL terms, because the ipsar.fesb.unist.hr site didn't respond.
+  The repacker chose that licence, so if the original release turns out
+  stricter, its terms win.
 
 ## D-Fire
 
@@ -173,10 +182,14 @@ right things.
   higher). It slightly teaches the model to ignore people near fire or smoke.
 - **Note:** these are mostly ground-level and web photos, not drone footage.
   Expect a domain gap.
-- **Licence:** **check before use.** Secondary sources report CC0 (a Gitee
-  mirror and an arXiv paper). Read the LICENSE in the official repo.
+- **Licence:** ✅ **CC0 1.0** (checked 2026-12-28 in the official repo's
+  LICENSE, github.com/gaia-solutions-on-demand/DFireDataset). The LICENSE says
+  the images are public-domain images the authors don't hold copyright over,
+  and it puts the collection itself under CC0. No credit is legally required,
+  but the authors ask us to cite their paper (Venâncio et al., Neural
+  Computing and Applications).
 
-## DRespNeT (TODO stub: rubble)
+## DRespNeT (rubble)
 
 - **Source:** "DRespNeT: A UAV Dataset and YOLOv8-DRN Model for Aerial
   Instance Segmentation of Building Access Points for Post-Earthquake
@@ -185,29 +198,54 @@ right things.
   segmentation export). Drone footage after the 2023 Türkiye–Syria earthquake,
   with 28 classes including rubble, debris levels, damaged buildings and
   civilians.
-- **Put it here:** `data/raw/drespnet/`. Unzip the export as is. The stub
-  only checks the folder exists for now.
-- **What the converter still needs** (see the TODO in `merge_drespnet`): turn
-  polygons into boxes, and decide **as a team** which of its classes count as
-  "rubble".
+- **Put it here:** `data/raw/drespnet/`. Unzip the export as is: the
+  converter expects `{train,valid,test}/{images,labels}/` plus its
+  `data.yaml`.
+- **Label mapping:** each polygon becomes a box covering its full extent.
+  `rubble` → rubble. Civilian / person / rescue-personnel classes → person,
+  so those people aren't taught as background. All other classes are dropped,
+  and the merge printout lists every dropped class by name. Whether the
+  debris-level classes should also count as rubble is a **team decision**:
+  edit `DRESPNET_CLASS_MAP` in `scripts/merge_datasets.py`. The people class
+  names in that table are a guess from the paper, so check them against the
+  real `data.yaml`.
 - **Licence:** **check before use.** The figshare record asks users who want
   to use or cite the data to contact the authors. One third-party project
   lists it as MIT, but that isn't the original statement. Don't train on it
   until the authors have replied.
 
-## FloodNet Supervised v1.0 (TODO stub: water)
+## FloodNet Supervised v1.0 (water)
 
-- **Source:** https://github.com/BinaLab/FloodNet-Supervised_v1.0 (post-flood
-  drone images after Hurricane Harvey).
+- **Source:** https://github.com/BinaLab/FloodNet-Supervised_v1.0. 2,343
+  drone images (DJI Mavic Pro) taken after Hurricane Harvey, split about
+  60/20/20 into train/val/test.
 - **Download by hand:** use the Dropbox link in the repo README.
-- **Put it here:** `data/raw/floodnet/`, unzipped as is.
-- **What the converter still needs** (see the TODO in `merge_floodnet`):
-  FloodNet uses **segmentation masks**, not boxes. Water is mask class 5.
-  Flooded roads (3) and flooded buildings (1) are separate classes. Each
-  connected water region has to become a box. Boxes fit large water bodies
-  poorly, so a segmentation model may suit water better later.
-- **Licence:** **check before use.** Reported as Community Data License
-  Agreement (permissive), but we haven't read it ourselves.
+- **Put it here:** `data/raw/floodnet/`, unzipped as is. The converter
+  expects images in folders like `train/train-org-img/<id>.jpg`, with each
+  mask in a folder whose name contains `label`, named `<id>_lab.png`. Other
+  folder names work as long as the masks keep the `_lab.png` names and sit in
+  a "label" folder.
+- **Label mapping:** FloodNet gives **segmentation masks**, not boxes. Each
+  connected region of **water** or **flooded road** becomes one `water` box.
+  Regions under 0.1% of the image are dropped. Flooded buildings, pools and
+  everything else are not counted as water. That is a team choice: change
+  `FLOODNET_WATER_IDS` in `scripts/merge_datasets.py` to alter it.
+  - ⚠️ **Check after downloading:** the converter assumes mask pixel values
+    start at 0 (3 = flooded road, 5 = water), as in the FloodNet challenge
+    code. The README lists the classes counting from 1 (4 = Road Flooded,
+    6 = Water). Run `check_dataset.py --preview 20` and confirm the water boxes
+    sit on water, not on trees or roads.
+  - A box around a river or lake can cover most of the frame, so boxes fit
+    water poorly. If water scores stay weak, a segmentation model for water is
+    the next step.
+  - The other datasets contain unlabelled water (e.g. rivers in VisDrone), so
+    training will partly teach "water is background". Expect weak water
+    results until that's dealt with.
+- **Splits:** the official train/val/test are kept. Val is carved from train
+  only if the download has no val folder.
+- **Licence:** ✅ **Community Data License Agreement (permissive)**, stated in
+  the official README (checked 2026-12-28). The authors ask us to cite their
+  paper (Rahnemoonfar et al., "FloodNet…", IEEE Access 2021).
 
 ## AIDER: not used
 
