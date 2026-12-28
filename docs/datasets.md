@@ -19,7 +19,7 @@ No script in this repo downloads data. Only the merged labels, manifests and
 | `heridal/` | HERIDAL | person | ✅ `merge_heridal` | Our Zenodo copy: CC BY 3.0, credit required; original site unreachable (checked 2026-12-28) |
 | `dfire/` | D-Fire | fire, smoke | ✅ `merge_dfire` | ✅ CC0 1.0, confirmed in official LICENSE (checked 2026-12-28) |
 | `drespnet/` | DRespNeT | rubble, person | ✅ `merge_drespnet` (not yet run on real data) | ⛔ **Not cleared:** authors ask to be contacted first. Don't download until they reply |
-| `floodnet/` | FloodNet (Supervised v1.0) | water | ✅ `merge_floodnet` (not yet run on real data) | ✅ CDLA-Permissive, confirmed in official README; cite the paper (checked 2026-12-28) |
+| `floodnet/` | FloodNet (Supervised v1.0) | water | ✅ `merge_floodnet` (2,097 water boxes) | ✅ CDLA-Permissive, confirmed in official README; cite the paper (checked 2026-12-28) |
 | (none) | AIDER | — | **Not used** | Non-commercial licence, so excluded from this project |
 
 When the folders are in place, run:
@@ -61,9 +61,10 @@ right things.
 - **Splits:** official train / val / test-dev are kept. File names start with
   the video sequence number (`0000072_…`), so if val ever has to be carved
   from train, whole videos move together.
-  - ⚠️ 24 video sequences appear in both the official train and val splits, so
-    val scores are somewhat inflated. `check_dataset.py` reports these. The
-    test split isn't affected.
+  - 24 video sequences appear in both the official train and val splits
+    (same flight, same scene; checked by eye). The merge moves those val
+    frames into train, so val only holds unseen videos. The printout counts
+    how many frames moved.
 - **Licence:** **no formal licence published** (checked 2026-12-28). The
   official GitHub repo has no LICENSE file and no licence wording, and the
   official download page (aiskyeye.com/download) only says "Please feel free
@@ -177,9 +178,14 @@ right things.
   image**. File names (e.g. `AoF06723`) don't identify the source video, so
   frames from the same video may end up in both train and val. We don't know
   whether D-Fire's own train/test split is video-disjoint.
-- **People in these images are not labelled.** In a random sample of 243 train
-  images, a stock YOLOv8n found a confident person in 5% (the real share is
-  higher). It slightly teaches the model to ignore people near fire or smoke.
+- **People in these images are not labelled by the authors.** Left as is,
+  this would teach the model to ignore people near fire or smoke. Fix:
+  `python scripts/autolabel_people.py` runs a stock COCO YOLOv8m over every
+  image, keeps people at confidence ≥ 0.5, and writes them to
+  `data/raw/dfire_people/`. If that folder exists, `merge_dfire` adds the
+  boxes as `person`. These are **machine labels**: they miss some people
+  (small, hidden, in smoke), and the merge printout counts them separately.
+  Delete the folder to go back to fire/smoke only.
 - **Note:** these are mostly ground-level and web photos, not drone footage.
   Expect a domain gap.
 - **Licence:** ✅ **CC0 1.0** (checked 2026-12-28 in the official repo's
@@ -230,11 +236,12 @@ right things.
   Regions under 0.1% of the image are dropped. Flooded buildings, pools and
   everything else are not counted as water. That is a team choice: change
   `FLOODNET_WATER_IDS` in `scripts/merge_datasets.py` to alter it.
-  - ⚠️ **Check after downloading:** the converter assumes mask pixel values
-    start at 0 (3 = flooded road, 5 = water), as in the FloodNet challenge
-    code. The README lists the classes counting from 1 (4 = Road Flooded,
-    6 = Water). Run `check_dataset.py --preview 20` and confirm the water boxes
-    sit on water, not on trees or roads.
+  - ✅ **Checked 2026-12-28:** the download's version note numbers the
+    mask classes from 0 (3 = Road-flooded, 5 = Water). The README's list
+    counts from 1, so ignore it. Previews show the boxes sitting on ponds,
+    ditches and flooded canals, with pools left out. Result: 2,097 water
+    boxes in 1,193 of 2,343 images. The other 1,150 images are kept as
+    negatives.
   - A box around a river or lake can cover most of the frame, so boxes fit
     water poorly. If water scores stay weak, a segmentation model for water is
     the next step.

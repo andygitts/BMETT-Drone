@@ -603,7 +603,18 @@ def merge_visdrone(source_dir: Path, out_dir: Path, link: bool = False, mask: bo
             Sample(image_path, rel.as_posix(), boxes, image_path.stem.split("_")[0],
                    detect_official_split(rel), regions)
         )
+    move_shared_groups_to_train(samples, stats)
     return finish_source(source, samples, out_dir, stats, groups_reliable=True, link=link, mask=mask)
+
+
+def move_shared_groups_to_train(samples: List[Sample], stats: SourceStats) -> None:
+    """VisDrone's official val shares some video sequences with train (same flight,
+    same scene). Move those val/test frames into train so val scores aren't inflated."""
+    train_groups = {s.group for s in samples if s.official_split == "train"}
+    for sample in samples:
+        if sample.official_split in ("val", "test") and sample.group in train_groups:
+            stats.skipped[f"{sample.official_split} frame moved to train (sequence also in train)"] += 1
+            sample.official_split = "train"
 
 
 # ---------------------------------------------------------------------------
@@ -806,6 +817,7 @@ def merge_dfire(source_dir: Path, out_dir: Path, link: bool = False, mask: bool 
         return None
     stats = SourceStats(source)
     txt_index = build_stem_index(source_dir, ".txt")
+    people_dir = source_dir.parent / "dfire_people"  # optional, see scripts/autolabel_people.py
     samples = []
     for image_path in tqdm(list_images(source_dir), desc=f"[{source}] reading", unit="img"):
         rel = image_path.relative_to(source_dir)
@@ -822,6 +834,15 @@ def merge_dfire(source_dir: Path, out_dir: Path, link: bool = False, mask: bool 
                 stats.skipped[reason] += 1
             else:
                 boxes.append(box)
+        # Machine-made person labels from scripts/autolabel_people.py, if it was run.
+        people_file = people_dir / f"{image_path.stem}.txt"
+        if people_file.is_file():
+            for line in people_file.read_text(encoding="utf-8").splitlines():
+                parsed = parse_yolo_line(line)
+                box = clip_normalised_box(PERSON, *parsed[1:]) if parsed else None
+                if box is not None:
+                    boxes.append(box)
+                    stats.skipped["person box added by autolabel_people.py (machine label)"] += 1
         samples.append(
             Sample(image_path, rel.as_posix(), boxes, guess_video_group(image_path.stem), detect_official_split(rel))
         )

@@ -207,6 +207,18 @@ def test_merge_visdrone(tmp_path, make_image, write_text):
         assert img.convert("RGB").getpixel((5, 45))[0] > 240
 
 
+def test_visdrone_sequence_shared_by_train_and_val_moves_to_train(tmp_path, make_image, write_text):
+    src, out = tmp_path / "visdrone", tmp_path / "out"
+    for split, name, colour in [("train", "0000072_00000_d_0000001", (1, 1, 1)),
+                                ("val", "0000072_02834_d_0000003", (2, 2, 2)),
+                                ("val", "0000099_00000_d_0000001", (3, 3, 3))]:
+        make_image(src / f"VisDrone2019-DET-{split}" / "images" / f"{name}.jpg", 8, 8, colour)
+        write_text(src / f"VisDrone2019-DET-{split}" / "annotations" / f"{name}.txt", "1,1,4,4,1,1,0,0\n")
+    md.merge_visdrone(src, out)
+    split_of = {row["group"]: row["split"] for row in manifest_rows(out, "visdrone")}
+    assert split_of == {"0000072": "train", "0000099": "val"}
+
+
 def test_visdrone_frames_of_one_video_stay_in_one_split(tmp_path, make_image, write_text):
     """With only a train folder, val is carved out, but never splitting a video."""
     src, out = tmp_path / "visdrone", tmp_path / "out"
@@ -370,6 +382,17 @@ def test_remap_dfire_line(line, expected):
     else:
         assert box.cls == expected
         assert (box.x, box.y, box.w, box.h) == pytest.approx((0.5, 0.5, 0.2, 0.2))
+
+
+def test_merge_dfire_adds_autolabelled_people(tmp_path, make_image, write_text):
+    src, out = tmp_path / "raw" / "dfire", tmp_path / "out"
+    make_image(src / "train" / "images" / "WEB00001.jpg")
+    write_text(src / "train" / "labels" / "WEB00001.txt", "1 0.5 0.5 0.2 0.2\n")  # fire
+    write_text(tmp_path / "raw" / "dfire_people" / "WEB00001.txt", "0 0.2 0.5 0.1 0.4\n")
+    stats = md.merge_dfire(src, out)
+    label = only_file(out / "labels", "*/*.txt")
+    assert sorted(row[0] for row in read_labels(label)) == [PERSON, FIRE]
+    assert stats.skipped["person box added by autolabel_people.py (machine label)"] == 1
 
 
 def test_merge_dfire_keeps_negatives_and_reruns_cleanly(tmp_path, make_image, write_text):
